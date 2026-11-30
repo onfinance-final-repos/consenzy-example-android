@@ -1,23 +1,30 @@
 package com.example.consenzy
 
 import com.example.consenzy.TestSupport.ADULT
+import com.example.consenzy.TestSupport.CHILD
+import com.example.consenzy.format.Names
 import com.example.consenzy.session.ConsenzySessions
-import com.example.consenzy.ui.check.ConsentCheck
-import com.example.consenzy.ui.consent.ConsentCollection
-import com.example.consenzy.ui.guardian.GuardianConsent
-import com.example.consenzy.ui.preferences.Preferences
-import com.example.consenzy.ui.rights.RightsRequests
+import com.example.consenzy.journeys.ConsentCheck
+import com.example.consenzy.journeys.ConsentCollection
+import com.example.consenzy.journeys.GuardianConsent
+import com.example.consenzy.journeys.Preferences
+import com.example.consenzy.journeys.RightsRequests
+import com.example.consenzy.journeys.RightsRequests.Right
+import com.example.consenzy.journeys.RightsRequests.Tone
 import `in`.onfinance.consent.core.ConsentStatus
+import `in`.onfinance.consent.core.RequestStatus
 import `in`.onfinance.consent.core.Language
 import `in`.onfinance.consent.core.RequestType
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
 import org.junit.Test
 
-/** The headless journey logic behind each screen, end to end against the in-app demo. */
+/** The SDK logic behind each screen, end to end against the in-app demo (the real SDK over the demo transport). */
 class JourneysTest {
     private val clock = FakeClock()
     private val backend = TestSupport.demoBackend(clock)
@@ -104,5 +111,115 @@ class JourneysTest {
         assertEquals(RequestType.NOMINATION, nomination.requestType)
         assertEquals("+919812345678", nomination.details["nominee_phone"].toString().trim('"'))
         guardian.logout()
+    }
+
+    @Test
+    fun `first run - shown until the customer has answered, and the offers nudge records marketing only`(): Unit = runBlocking {
+        assertTrue(ConsentCollection.hasNeverConsented(adult.consent)) // the seeded WhatsApp request is not a consent
+        val notice = ConsentCollection.loadNotice(adult.consent, Language.EN)
+        val granted = ConsentCollection.recordPurposeCodes(adult.consent, notice, setOf(ConsentCheck.PURPOSE))
+        assertEquals(listOf("marketing"), granted.map { it.purposeCode })
+        assertFalse(ConsentCollection.hasNeverConsented(adult.consent))
+        val sent = ConsentCheck.sendOffers(adult)
+        assertTrue(sent is ConsentCheck.Outcome.Sent)
+        assertEquals(sent.check.ledgerHash!!.take(10) + "…", ConsentCheck.ledgerPreview(sent.check.ledgerHash))
+
+        // A withdrawn consent still counts as answered: the first-run screen does not come back.
+        Preferences.withdraw(adult.consent, granted.single().id, reason = null)
+        assertFalse(ConsentCollection.hasNeverConsented(adult.consent))
+        assertTrue(ConsentCheck.sendOffers(adult) is ConsentCheck.Outcome.Blocked)
+    }
+
+    @Test
+    fun `privacy - one switch per notice purpose, on while its consent is active`(): Unit = runBlocking {
+        val notice = ConsentCollection.loadNotice(adult.consent, Language.EN)
+        val analytics = notice.purposes.first { it.code == "analytics" }
+        val consent = ConsentCollection.recordConsent(adult.consent, notice, setOf(analytics.id)).single()
+
+        val rows = Preferences.rows(notice, Preferences.allConsents(adult.consent))
+        assertEquals(listOf("marketing", "analytics", "credit_offers"), rows.map { it.purpose.code })
+        assertEquals(listOf(false, true, false), rows.map { it.isOn })
+        assertEquals(consent.id, rows[1].active!!.id)
+
+        // The Hindi notice has the same purposes, so the switches still match.
+        val hindi = ConsentCollection.loadNotice(adult.consent, Language.HI)
+        assertEquals(listOf(false, true, false), Preferences.rows(hindi, Preferences.allConsents(adult.consent)).map { it.isOn })
+
+        Preferences.withdraw(adult.consent, consent.id, "Not needed")
+        assertTrue(Preferences.rows(notice, Preferences.allConsents(adult.consent)).none { it.isOn })
+    }
+
+    @Test
+    fun `rights - each form validates its required fields and files through fileDataRequest`(): Unit = runBlocking {
+        assertNull(RightsRequests.Form(Right.ACCESS).missing)
+        assertNull(RightsRequests.Form(Right.ERASURE).missing)
+        assertNotNull(RightsRequests.Form(Right.CORRECTION, fieldName = "Address").missing)
+        assertNotNull(RightsRequests.Form(Right.GRIEVANCE).missing)
+        assertEquals(
+            "Add a mobile number or an email for your nominee.",
+            RightsRequests.Form(Right.NOMINATION, nomineeName = "Meera Rao", relationship = "Sister").missing,
+        )
+
+        val forms = listOf(
+            RightsRequests.Form(Right.ACCESS, note = "Please send a summary"),
+            RightsRequests.Form(Right.CORRECTION, fieldName = "Address line 1", value = "12 MG Road"),
+            RightsRequests.Form(Right.ERASURE),
+            RightsRequests.Form(Right.GRIEVANCE, note = "My card was blocked without notice"),
+            RightsRequests.Form(Right.NOMINATION, nomineeName = "Meera Rao", relationship = "Sister", phone = "98123 45678"),
+        )
+        forms.forEach { assertNull(it.right.name, it.missing) }
+        val filed = forms.map { RightsRequests.file(adult.consent, it) }
+        assertEquals(Right.entries.map { it.type }, filed.map { it.requestType })
+        assertTrue(filed.all { it.channel == "app" && it.status == RequestStatus.RECEIVED })
+        assertEquals("\"12 MG Road\"", (filed[1].details["fields"] as kotlinx.serialization.json.JsonObject)["address_line_1"].toString())
+        assertEquals("+919812345678", filed[4].details["nominee_phone"].toString().trim('"'))
+        assertEquals(6, RightsRequests.history(adult.consent).size) // five filed + the seeded WhatsApp erasure
+    }
+
+    @Test
+    fun `rights - labels, field names, phone numbers and status pills`() {
+        assertEquals("address_line_1", RightsRequests.fieldKey("Address line 1"))
+        assertEquals("email", RightsRequests.fieldKey("  Email "))
+        assertEquals("field_2nd_phone", RightsRequests.fieldKey("2nd phone"))
+        assertNull(RightsRequests.fieldKey(" -- "))
+
+        assertEquals("+919812345678", RightsRequests.normalisePhone("98123 45678"))
+        assertEquals("+919812345678", RightsRequests.normalisePhone("09812345678"))
+        assertEquals("+919812345678", RightsRequests.normalisePhone("91 98123-45678"))
+        assertEquals("+447700900123", RightsRequests.normalisePhone("+44 7700 900123"))
+        assertNull(RightsRequests.normalisePhone(" "))
+
+        assertEquals("Received" to Tone.NEUTRAL, RightsRequests.statusLabel(RequestStatus.RECEIVED) to RightsRequests.statusTone(RequestStatus.RECEIVED))
+        assertEquals("In progress" to Tone.WARNING, RightsRequests.statusLabel(RequestStatus.IN_PROGRESS) to RightsRequests.statusTone(RequestStatus.IN_PROGRESS))
+        assertEquals("Completed" to Tone.SUCCESS, RightsRequests.statusLabel(RequestStatus.COMPLETED) to RightsRequests.statusTone(RequestStatus.COMPLETED))
+        assertEquals(Tone.DANGER, RightsRequests.statusTone(RequestStatus.REJECTED))
+        assertEquals(Tone.DANGER, RightsRequests.statusTone(RequestStatus.WITHDRAWN))
+
+        assertEquals("WhatsApp", RightsRequests.channelLabel("whatsapp"))
+        assertEquals("app", RightsRequests.channelLabel("app"))
+        assertEquals("app", RightsRequests.channelLabel(null))
+        assertEquals("branch", RightsRequests.channelLabel("branch"))
+        assertEquals(
+            listOf("rights-row-access", "rights-row-correction", "rights-row-erasure", "rights-row-grievance", "rights-row-nomination"),
+            Right.entries.map { it.testTag },
+        )
+    }
+
+    @Test
+    fun `a minor signed in as the child is refused with guardian-required, shown as the s9 message`(): Unit = runBlocking {
+        val customer = backend.demoCustomers().single { it.externalRef == CHILD }
+        assertTrue(customer.actsThroughGuardian)
+        val child = ConsenzySessions.open(backend, CHILD)
+        val notice = ConsentCollection.loadNotice(child.consent, Language.EN)
+        try {
+            ConsentCollection.recordConsent(child.consent, notice, setOf(notice.purposes[0].id))
+            fail("a child's own session must be refused")
+        } catch (e: Exception) {
+            assertTrue(GuardianConsent.isGuardianRefusal(e))
+        }
+        assertEquals(
+            "A parent or guardian must give consent for Kabir (DPDP Act s.9).",
+            GuardianConsent.guardianRequiredMessage(Names.firstName(customer.label)),
+        )
     }
 }

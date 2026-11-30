@@ -41,6 +41,16 @@ class SessionServerBackend(
     override suspend fun demoCustomers(): List<DemoCustomer> =
         BackendJson.decodeFromString(ListSerializer(DemoCustomer.serializer()), get("demo-customers"))
 
+    /** `GET /organization` (keeps any `/o/<slug>` path of the server URL, like `/demo-customers`). */
+    override suspend fun organization(): Organization =
+        BackendJson.decodeFromString(Organization.serializer(), get("organization"))
+
+    override val supportsSignUp: Boolean = true
+
+    /** `POST /signup` (keeps any `/o/<slug>` path): 201 → the new customer. Errors carry the server's `detail`. */
+    override suspend fun signUp(request: SignUpRequest): DemoCustomer =
+        BackendJson.decodeFromString(DemoCustomer.serializer(), post("signup", BackendJson.encodeToString(SignUpRequest.serializer(), request)))
+
     /** `POST /session`: the backend mints `POST /v1/principal-sessions` with its org key and returns only the `cps_` token. */
     override suspend fun mintSession(externalRef: String, actingAs: ActingAs): MintedSession {
         val body = buildJsonObject {
@@ -69,7 +79,9 @@ class SessionServerBackend(
     )
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
-        client.newCall(request.newBuilder().header("Accept", "application/json").build()).execute().use { response ->
+        // X-Consenzy-App names this app to the session server, which then uses the key of the matching registered
+        // application in Consenzy (Settings › Applications): sessions, consents and requests record "Android app".
+        client.newCall(request.newBuilder().header("Accept", "application/json").header("X-Consenzy-App", "android").build()).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
                 val detail = runCatching { BackendJson.parseToJsonElement(text).jsonObject["detail"]?.jsonPrimitive?.content }.getOrNull()

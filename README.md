@@ -1,39 +1,48 @@
 # Consenzy example: Android (Kotlin, Jetpack Compose)
 
-An example Android app for the **Consenzy** DPDP Act consent SDK (`in.onfinance:consenzy-android` and
-`in.onfinance:consenzy-android-ui`). It shows the journeys a bank or fintech app needs: collecting consent against a
-published notice, checking consent before using data, a preferences centre with withdrawal, Data Principal rights
-requests with status tracking, and consent by a parent or guardian for a minor.
+An example Android app for the **Consenzy** DPDP Act consent SDK (`in.onfinance:consenzy-android`), built as a
+realistic retail-finance app: sign-in, a home screen with balances and activity, offers, a privacy centre and a
+profile. DPDP consent is woven in where a real app would ask for it. The banking content (balances, transactions,
+offers) is fake and lives in the app; consent, preferences and rights requests go to Consenzy through the SDK. The app
+is themed to the organisation it is connected to (`GET /organization` → name and regulated-entity type: Bank, NBFC,
+Insurer, AMC or Payments). The React Native, Flutter and iOS example apps follow the same design.
 
-It runs with **zero setup** in its default in-app demo mode, and can also talk to the shared
+It runs with **zero setup** in its in-app demo mode, and can also talk to the shared
 [example session server](https://github.com/never2average/consenzy-example-session-server), in that server's demo mode
 or against a real Consenzy organisation.
 
 [![CI](https://github.com/never2average/consenzy-example-android/actions/workflows/ci.yml/badge.svg)](https://github.com/never2average/consenzy-example-android/actions/workflows/ci.yml)
 
-## Journeys
+## Screens
 
-Every screen has a **headless** variant (your own Compose UI over the SDK's suspend API, with the SDK calls collected
-in a small object at the top of the file) and, where the SDK has one, the **drop-in** Compose component.
-
-| # | Journey | What it shows | Source |
-|---|---|---|---|
-| 0 | Sign-in, home, logout | Pick the mode and a synthetic customer (adult, or a child as data principal or as guardian). Shows `acting_as`, capabilities and the base URL the SDK uses. Log out calls `ConsentSession.logout()`, which revokes the `cps_` token. | [`HomeScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/home/HomeScreen.kt), [`AppViewModel.kt`](app/src/main/kotlin/com/example/consenzy/AppViewModel.kt) |
-| 1 | Consent collection | `currentNotice(language)` with an English / Hindi / Tamil switch (Tamil is not published, so the server falls back to English and the screen says so). The itemised notice: title, body, and for each purpose its description, data categories and retention. Purpose switches start off; `giveConsent(notice.id, purposeIds)` records exactly the ones switched on. Drop-in: `ConsentSheet`. | [`ConsentCollectionScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/consent/ConsentCollectionScreen.kt) |
-| 2 | Check before use | "Send me offers" asks **your backend** to check `marketing` (`POST /consent-check`, which calls Consenzy's `POST /v1/consents/check`) and only proceeds when `allowed`, showing `consent_id`, `ledger_event_id` and `ledger_hash` as the evidence to store. | [`ConsentCheckScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/check/ConsentCheckScreen.kt) |
-| 3 | Preferences centre | `listConsents(activeOnly = true)` and `withdrawConsent(id, reason)` behind a confirmation dialog with an optional reason. Drop-in: `ConsentManagerScreen`. | [`PreferencesScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/preferences/PreferencesScreen.kt) |
-| 4 | Rights requests | `fileDataRequest` with `DataRequestDetails.Access`, `Correction`, `Erasure` and `Grievance` (optionally linked to an earlier request), then status tracking with `listDataRequests()`: status, `isOpen`, channel (including the request that arrived on **WhatsApp**), channel reference and statutory `dueAt`, with Refresh. Drop-in: `RightsRequestForm`. | [`RightsRequestsScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/rights/RightsRequestsScreen.kt) |
-| 5 | Guardian consent (s.9) and nomination (s.14) | For the minor `CUST-DEMO-CHILD-7`: a session minted as the child is refused with HTTP 422 (`ConsentApiException.isGuardianRequired`); a session minted with `acting_as = guardian` records consent; the guardian files a nomination with `DataRequestDetails.Nomination`. | [`GuardianScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/guardian/GuardianScreen.kt) |
+| Screen | What it shows | Source |
+|---|---|---|
+| Sign-in | The organisation's logo, name and tagline; "Log in as" one of the demo customers. A minor asks whether the child (`data_principal`) or a parent / guardian (`guardian`) is signing in. The gear opens **Developer settings**: In-app demo / Session server and the server URL. | [`SignInScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/signin/SignInScreen.kt) |
+| Open an account | Session server mode only: name, +91 mobile, optional email and preferred language, checked on the device with the server's rules, then `POST /signup` and sign-in as the new customer, straight into the privacy choices. | [`SignUpScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/signup/SignUpScreen.kt) |
+| Your privacy choices | Shown after sign-in while `listConsents()` is empty. `currentNotice(language)` in English or Hindi, one card per purpose with its data categories and retention, every switch off by default; `giveConsent(notice.id, purposeIds)` or Not now. A child's own session sees the s.9 guardian message instead; a guardian session gives consent for the child. | [`PrivacyChoicesScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/firstrun/PrivacyChoicesScreen.kt) |
+| Home | Greeting, balance card, quick actions and recent activity (fake). When **your backend**'s consent check for `marketing` (`POST /consent-check`) says no, an offers nudge records consent for `marketing` only. | [`HomeScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/home/HomeScreen.kt) |
+| Offers | Offers only while the backend check allows `marketing`, with the ledger hash as evidence; otherwise a locked state with "Turn on offers". A failed check keeps offers off. | [`OffersScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/offers/OffersScreen.kt) |
+| Privacy | The notice (with language control), a switch per purpose (`giveConsent` / `withdrawConsent(id, reason)` behind a confirmation), the five rights as forms (`fileDataRequest`: access, correction, erasure, grievance, nomination) and "My requests" with status (`listDataRequests()`), including the request that arrived on WhatsApp. | [`PrivacyScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/privacy/PrivacyScreen.kt) |
+| Profile | Who is signed in, Privacy centre, Help and support, Session details (mode, URLs, `acting_as`, capabilities, expiry) and Log out (`ConsentSession.logout()` revokes the `cps_` token). | [`ProfileScreen.kt`](app/src/main/kotlin/com/example/consenzy/ui/profile/ProfileScreen.kt) |
 
 Supporting code:
 
 | What | Source |
 |---|---|
+| Every SDK call the screens make, in small objects (consent collection, the backend check, preferences, rights requests, guardian consent) | [`journeys/`](app/src/main/kotlin/com/example/consenzy/journeys) |
 | Session / token provider: mint a `cps_` session through the backend, build `ConsentSession` with a `sessionProvider` that returns a fresh token each time | [`session/ConsenzySessions.kt`](app/src/main/kotlin/com/example/consenzy/session/ConsenzySessions.kt) |
-| The backend contract (`POST /session`, `POST /consent-check`, `GET /demo-customers`) | [`session/SessionBackend.kt`](app/src/main/kotlin/com/example/consenzy/session/SessionBackend.kt) |
+| The backend contract (`POST /session`, `POST /consent-check`, `GET /demo-customers`, `GET /organization`, `POST /signup`) | [`session/SessionBackend.kt`](app/src/main/kotlin/com/example/consenzy/session/SessionBackend.kt) |
 | Session server client | [`session/SessionServerBackend.kt`](app/src/main/kotlin/com/example/consenzy/session/SessionServerBackend.kt) |
+| Branding per organisation type, INR formatting, the fake banking content | [`brand/`](app/src/main/kotlin/com/example/consenzy/brand), [`format/`](app/src/main/kotlin/com/example/consenzy/format), [`content/`](app/src/main/kotlin/com/example/consenzy/content) |
 | In-app demo (demo only): fake transport, in-memory store, local "backend", fixtures | [`demo/`](app/src/main/kotlin/com/example/consenzy/demo), [`assets/demo-fixtures.json`](app/src/main/assets/demo-fixtures.json) |
 | Tests | [`app/src/test/`](app/src/test/kotlin/com/example/consenzy) |
+
+Every call to the session server carries `X-Consenzy-App: android`. A session server with a key for this app (its `app_keys`) mints with it, so sessions, consents and rights requests from this app record its registered Consenzy application; without one the organisation's key is used.
+
+Stable test tags (exposed as resource ids for UI Automator / Appium): `customer-row-<external_ref>`,
+`minor-continue-child`, `minor-continue-guardian`, `consent-switch-<purpose code>`, `allow-selected`, `not-now`,
+`turn-on-offers`, `privacy-switch-<purpose code>`, `rights-row-<access|correction|erasure|grievance|nomination>`, and
+`tab-home`, `tab-offers`, `tab-privacy`, `tab-profile`.
 
 ## Run it
 
@@ -47,7 +56,8 @@ Open the project in Android Studio and run the `app` configuration, or:
 ./gradlew installDebug
 ```
 
-Pick **In-app demo**, sign in as a demo customer, and walk through the journeys. Nothing leaves the device: an OkHttp
+The app starts in **In-app demo** mode unless a session server URL was given at build time. Sign in as a demo
+customer and use the app. Nothing leaves the device: an OkHttp
 [`DemoInterceptor`](app/src/main/kotlin/com/example/consenzy/demo/DemoInterceptor.kt) is passed to the SDK through
 `ConsentSessionOptions(okHttpClient = …)` and answers `/v1/me/*` from synthetic data, so the **real** SDK code runs
 (`cps_` token checks, JSON, Idempotency-Key, retries, 401 refresh, error parsing) and only the bytes on the wire are
@@ -67,15 +77,20 @@ cd consenzy-example-session-server
 npm ci && npm start          # demo mode on http://localhost:8787
 ```
 
-Then pick **Session server** in the app. The app calls `http://10.0.2.2:8787` (the host machine as seen from the
+Then open **Developer settings** (the gear on the sign-in screen), pick **Session server** and Connect. The app calls
+`http://10.0.2.2:8787` (the host machine as seen from the
 Android emulator) for `POST /session` and `POST /consent-check`, and gives the SDK the `base_url` the server returns.
 In demo mode that is the server itself, which serves its own mock of `/v1/me`.
 
-To use another URL (a physical device on your network, or a deployed backend):
+To use another URL (a physical device on your network, or a deployed backend), build with it; the app then starts in
+Session server mode. You can also change the URL at runtime in Developer settings.
 
 ```bash
 ./gradlew installDebug -PconsenzySessionServerUrl=http://192.168.1.20:8787
 ```
+
+A multi-organisation session server serves each organisation under `/o/<slug>`; give that URL and the app brands
+itself from `GET /o/<slug>/organization`.
 
 Plain `http://` is only for this local development setup. Debug builds include a
 [network security config](app/src/debug/res/xml/network_security_config.xml) that allows cleartext to `10.0.2.2`,
@@ -88,7 +103,7 @@ HTTPS-only.
 The app does not change. Point the session server at your organisation:
 
 1. In the Consenzy portal, register the app under **Configuration → Applications** and issue an API key for the
-   session server under **Settings → API Keys** with the `sessions:mint` and `consents:check` scopes.
+   session server under **Settings → API Keys** with the `sessions:mint`, `consents:check`, `consents:write`, `requests:read`, `requests:write` and `config:write` scopes (a principal session gets only what its minting key holds).
 2. Create principals for the external references you want to test, or set `ALLOWED_EXTERNAL_REFS` on the server.
 3. Start the server in live mode (see its README):
 
@@ -110,7 +125,7 @@ app                            your backend (holds cdm_… key)        Consenzy
 ───                            ──────────────────────────────        ────────
 sign in (your login)  ───────▶ POST /session        ───────────────▶ POST /v1/principal-sessions
                       ◀─────── cps_… token + base_url ◀─────────────
-"send me offers"      ───────▶ POST /consent-check  ───────────────▶ POST /v1/consents/check
+offers (marketing?)   ───────▶ POST /consent-check  ───────────────▶ POST /v1/consents/check
 ConsentSession (cps_… only) ─────────────────────────────────────────▶ /v1/me/* (notice, consents, requests)
 ```
 
@@ -124,7 +139,7 @@ ConsentSession (cps_… only) ────────────────�
   [`ConsenzySessions.open`](app/src/main/kotlin/com/example/consenzy/session/ConsenzySessions.kt) hands out the token
   from sign-in once, then asks the backend for a new one.
 - **Consent checks happen on the backend**, next to the processing they authorise, and the backend keeps
-  `consent_id` and `ledger_hash` as evidence. The app only asks the backend to do something ("send me offers").
+  `consent_id` and `ledger_hash` as evidence. The app only asks the backend whether it may show offers.
 - **Guardians.** For a child or a person with disability, consent must come from a parent or lawful guardian (s.9).
   Your backend authenticates the guardian and mints `acting_as = guardian`; a session minted as the child is refused.
 
@@ -143,10 +158,16 @@ The unit tests run the real SDK (`ConsentSession`) against the in-app demo trans
   fallback; grant → list → withdraw; Idempotency-Key replay; supersede; filing every request type; the WhatsApp request
   and status progression with a fake clock; server-side validation errors; the guardian refusal and guardian grant;
   capability enforcement; logout and token refresh on 401; rejection of `cdm_` keys.
-- [`JourneysTest.kt`](app/src/test/kotlin/com/example/consenzy/JourneysTest.kt): the headless logic of journeys 1 to 5.
+- [`JourneysTest.kt`](app/src/test/kotlin/com/example/consenzy/JourneysTest.kt): the SDK logic behind each screen:
+  first-run rule, marketing-only consent and the backend check, privacy switches, every rights form, the minor's
+  guardian refusal, guardian consent and nomination.
 - [`SessionServerBackendTest.kt`](app/src/test/kotlin/com/example/consenzy/session/SessionServerBackendTest.kt): the
-  session server contract against MockWebServer, including the SDK using the returned `base_url` and minting a fresh
-  token after a 401.
+  session server contract against MockWebServer, including `/organization` under an `/o/<slug>` prefix, the SDK using
+  the returned `base_url` and minting a fresh token after a 401.
+- [`FormatTest.kt`](app/src/test/kotlin/com/example/consenzy/format/FormatTest.kt),
+  [`BrandingTest.kt`](app/src/test/kotlin/com/example/consenzy/brand/BrandingTest.kt) and
+  [`BankingContentTest.kt`](app/src/test/kotlin/com/example/consenzy/content/BankingContentTest.kt): INR amounts,
+  names and dates, branding per organisation type, and the fake banking content per type.
 
 [GitHub Actions](.github/workflows/ci.yml) builds the debug APK and runs the unit tests on every push to `main`, on
 `v*` tags and on pull requests, and uploads the APK as a build artifact.
