@@ -7,7 +7,9 @@ import com.example.consenzy.session.BackendException
 import com.example.consenzy.session.ConsentCheckResult
 import com.example.consenzy.session.DemoCustomer
 import com.example.consenzy.session.MintedSession
+import com.example.consenzy.session.Organization
 import com.example.consenzy.session.SessionBackend
+import com.example.consenzy.session.SignUpRequest
 import `in`.onfinance.consent.core.ActingAs
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
@@ -30,6 +32,15 @@ class DemoBackend(val store: DemoStore) : SessionBackend {
 
     override suspend fun demoCustomers(): List<DemoCustomer> =
         store.fixtures.principals.map { DemoCustomer(it.externalRef, it.label, it.actsThroughGuardian) }
+
+    /** The in-app demo is always the fictional "Demo Bank". */
+    override suspend fun organization(): Organization = Organization.DEMO
+
+    /** The in-app demo has a fixed list of customers: opening an account needs a session server. */
+    override val supportsSignUp: Boolean = false
+
+    override suspend fun signUp(request: SignUpRequest): DemoCustomer =
+        throw BackendException(501, "Opening an account needs a session server (Developer settings).")
 
     override suspend fun mintSession(externalRef: String, actingAs: ActingAs): MintedSession {
         val out = store.mint(externalRef, actingAs.wire)

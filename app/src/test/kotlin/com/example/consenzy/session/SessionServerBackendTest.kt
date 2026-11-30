@@ -72,6 +72,86 @@ class SessionServerBackendTest {
     }
 
     @Test
+    fun `organization parses slug, name and re_type, keeping the org path prefix`(): Unit = runBlocking {
+        val perOrg = SessionServerBackend(server.url("/o/onfi-demo-nbfc/").toString())
+        server.enqueue(json("""{"slug":"onfi-demo-nbfc","name":"OnFi Demo Finance","re_type":"NBFC"}"""))
+        val org = perOrg.organization()
+        assertEquals(Organization("onfi-demo-nbfc", "OnFi Demo Finance", "NBFC"), org)
+        val request = server.takeRequest()
+        assertEquals("GET", request.method)
+        assertEquals("/o/onfi-demo-nbfc/organization", request.path)
+
+        server.enqueue(json("""{"slug":"default","name":"Consenzy organisation","re_type":null}"""))
+        assertEquals(null, backend.organization().reType)
+        assertEquals("/organization", server.takeRequest().path)
+    }
+
+    @Test
+    fun `organization fails with a BackendException the app can fall back from`(): Unit = runBlocking {
+        server.enqueue(json("""{"detail":"not found"}""", code = 404))
+        try {
+            backend.organization()
+            fail("expected BackendException")
+        } catch (e: BackendException) {
+            assertEquals(404, e.status)
+        }
+    }
+
+    @Test
+    fun `demo customers keep the org path prefix too`(): Unit = runBlocking {
+        val perOrg = SessionServerBackend(server.url("/o/onfi-demo-bank").toString())
+        server.enqueue(json("""[{"external_ref":"CUST-DEMO-0001","label":"Asha (adult customer) · OnFi Demo Bank","acts_through_guardian":false}]"""))
+        assertEquals("CUST-DEMO-0001", perOrg.demoCustomers().single().externalRef)
+        assertEquals("/o/onfi-demo-bank/demo-customers", server.takeRequest().path)
+    }
+
+    @Test
+    fun `signup posts the details under the org path prefix and returns the new customer`(): Unit = runBlocking {
+        val perOrg = SessionServerBackend(server.url("/o/onfi-demo-bank").toString())
+        assertTrue(perOrg.supportsSignUp)
+        server.enqueue(
+            json("""{"external_ref":"CUST-7KQ2M9XA","label":"Asha Verma (new customer) · OnFi Demo Bank","acts_through_guardian":false}""", code = 201),
+        )
+        val created = perOrg.signUp(SignUpRequest(fullName = "Asha Verma", phone = "9812345678", email = null, preferredLanguage = "hi"))
+        assertEquals(DemoCustomer("CUST-7KQ2M9XA", "Asha Verma (new customer) · OnFi Demo Bank", actsThroughGuardian = false), created)
+
+        val request = server.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/o/onfi-demo-bank/signup", request.path)
+        assertTrue(request.getHeader("Content-Type")!!.startsWith("application/json"))
+        val body = Json.parseToJsonElement(request.body.readUtf8()).jsonObject
+        assertEquals(setOf("full_name", "phone", "preferred_language"), body.keys) // no email when there is none
+        assertEquals("Asha Verma", body["full_name"]!!.jsonPrimitive.content)
+        assertEquals("9812345678", body["phone"]!!.jsonPrimitive.content)
+        assertEquals("hi", body["preferred_language"]!!.jsonPrimitive.content)
+
+        server.enqueue(json("""{"external_ref":"CUST-AB12CD34","label":"Ravi Kumar (new customer)","acts_through_guardian":false}""", code = 201))
+        perOrg.signUp(SignUpRequest(fullName = "Ravi Kumar", phone = "9123456780", email = "ravi@example.test", preferredLanguage = "en"))
+        val second = Json.parseToJsonElement(server.takeRequest().body.readUtf8()).jsonObject
+        assertEquals("ravi@example.test", second["email"]!!.jsonPrimitive.content)
+        assertEquals("en", second["preferred_language"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `signup refusals carry the server's plain detail`(): Unit = runBlocking {
+        listOf(
+            422 to "Enter a 10-digit Indian mobile number.",
+            429 to "too many new accounts on this server; restart it or raise MAX_SIGNUPS",
+            502 to "this server's key cannot create customers (it needs config:write)",
+        ).forEach { (code, detail) ->
+            server.enqueue(json("""{"detail":"$detail"}""", code = code))
+            try {
+                backend.signUp(SignUpRequest(fullName = "Asha Verma", phone = "9812345678", preferredLanguage = "en"))
+                fail("expected BackendException for $code")
+            } catch (e: BackendException) {
+                assertEquals(code, e.status)
+                assertEquals(detail, e.message)
+            }
+            assertEquals("/signup", server.takeRequest().path)
+        }
+    }
+
+    @Test
     fun `errors carry the server's detail`(): Unit = runBlocking {
         server.enqueue(json("""{"detail":"unknown customer"}""", code = 403))
         try {

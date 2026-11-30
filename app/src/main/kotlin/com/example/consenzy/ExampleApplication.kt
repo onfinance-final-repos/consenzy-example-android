@@ -6,16 +6,22 @@ import com.example.consenzy.session.AppMode
 import com.example.consenzy.session.SessionBackend
 import com.example.consenzy.session.SessionServerBackend
 
-/** Holds the two backends for the life of the process, so demo data survives sign-out and screen changes. */
+/** Holds the backends for the life of the process, so demo data survives sign-out and screen changes. */
 class ExampleApplication : Application() {
-    /** In-app demo (default): synthetic data, no network. */
+    /** In-app demo: synthetic data, no network. */
     val demoBackend: DemoBackend by lazy { DemoBackend.fromAssets(this) }
 
-    /** Session server at BuildConfig.SESSION_SERVER_URL (gradle property consenzySessionServerUrl). */
-    val sessionServerBackend: SessionServerBackend by lazy { SessionServerBackend(BuildConfig.SESSION_SERVER_URL) }
+    /** Session server, BuildConfig.SESSION_SERVER_URL by default (gradle property consenzySessionServerUrl). */
+    private var sessionServer: Pair<String, SessionServerBackend>? = null
 
-    fun backend(mode: AppMode): SessionBackend = when (mode) {
+    /** The session server client for [url], kept while the URL stays the same (Developer settings can change it). */
+    fun sessionServerBackend(url: String): SessionServerBackend {
+        sessionServer?.let { (current, backend) -> if (current == url) return backend }
+        return SessionServerBackend(url).also { sessionServer = url to it }
+    }
+
+    fun backend(mode: AppMode, sessionServerUrl: String = BuildConfig.SESSION_SERVER_URL): SessionBackend = when (mode) {
         AppMode.IN_APP_DEMO -> demoBackend
-        AppMode.SESSION_SERVER -> sessionServerBackend
+        AppMode.SESSION_SERVER -> sessionServerBackend(sessionServerUrl)
     }
 }

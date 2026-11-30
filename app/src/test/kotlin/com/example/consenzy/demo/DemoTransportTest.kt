@@ -39,6 +39,24 @@ class DemoTransportTest {
         runBlocking { ConsenzySessions.open(backend, ref, actingAs) }
 
     @Test
+    fun `the in-app demo is Demo Bank, a bank`(): Unit = runBlocking {
+        val org = backend.organization()
+        assertEquals("Demo Bank", org.name)
+        assertEquals("Bank", org.reType)
+    }
+
+    @Test
+    fun `the in-app demo cannot open accounts`(): Unit = runBlocking {
+        assertFalse(backend.supportsSignUp)
+        try {
+            backend.signUp(com.example.consenzy.session.SignUpRequest("Asha Verma", "9812345678", preferredLanguage = "en"))
+            fail("expected a refusal")
+        } catch (e: com.example.consenzy.session.BackendException) {
+            assertEquals("Opening an account needs a session server (Developer settings).", e.message)
+        }
+    }
+
+    @Test
     fun `me reports the principal, acting_as and capabilities`(): Unit = runBlocking {
         val me = open().consent.me()
         assertEquals(ADULT, me.externalRef)
